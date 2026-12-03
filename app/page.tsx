@@ -3,10 +3,12 @@
 import {
   ChevronDown,
   ChevronRight,
+  Download,
   FileText,
   FolderUp,
   Menu,
   MessageSquarePlus,
+  Scale,
   Send,
   Settings,
   Sparkles,
@@ -21,6 +23,7 @@ import PasswordGate from './components/PasswordGate';
 import SetupDiagnostics from './components/SetupDiagnostics';
 import SettingsModal, { loadSettings } from './components/SettingsModal';
 import type {
+  Baseline,
   ChatResponse,
   ChatSettings,
   DiagnosticsResult,
@@ -32,6 +35,7 @@ import type {
 } from './types';
 import { DEFAULT_SETTINGS } from './types';
 import { summarizeUploads } from '@/lib/upload-summary';
+import { BASELINE_LABEL, RAG_LABEL, conversationToMarkdown, questionFor } from '@/lib/compare';
 import {
   DESELECTED_KEY,
   deselectedOf,
@@ -303,6 +307,43 @@ export default function Home() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  // Ask the same model the same question without the documents, and show both answers
+  // side by side: what RAG adds is whatever differs.
+  const handleCompare = async (index: number) => {
+    const question = questionFor(messages, index);
+    const current = messages[index]?.baseline?.status;
+    if (!question || current === 'loading' || current === 'done') return;
+
+    const setBaseline = (baseline: Baseline) =>
+      setMessages((prev) => prev.map((m, j) => (j === index ? { ...m, baseline } : m)));
+    setBaseline({ status: 'loading' });
+
+    try {
+      const res = await fetch('/api/backend/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: question, settings: settings, baseline: true }),
+      });
+      if (!res.ok) throw new Error('Failed to get response');
+      const data: ChatResponse = await res.json();
+      setBaseline({ status: 'done', content: data.answer });
+    } catch {
+      setBaseline({ status: 'error' });
+    }
+  };
+
+  // Save the conversation, with its sources and comparisons, as a Markdown file.
+  const handleDownload = () => {
+    if (messages.length === 0) return;
+    const blob = new Blob([conversationToMarkdown(messages)], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `mba-copilot-chat-${new Date().toISOString().slice(0, 10)}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const processFiles = useCallback(async (files: File[]) => {
@@ -900,6 +941,14 @@ export default function Home() {
               </div>
             </div>
             <button
+              onClick={handleDownload}
+              disabled={messages.length === 0}
+              className="p-2 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              title="Download this conversation (Markdown)"
+            >
+              <Download className="w-5 h-5 text-slate-600" />
+            </button>
+            <button
               onClick={handleNewChat}
               className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
               title="New Chat"
@@ -947,19 +996,60 @@ export default function Home() {
                     className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
-                      className={`max-w-[90%] sm:max-w-[85%] ${
+                      className={`${msg.baseline ? 'w-full' : 'max-w-[90%] sm:max-w-[85%]'} ${
                         msg.role === 'user'
                           ? 'bg-columbia-600 text-white'
                           : 'bg-white border border-slate-200'
                       } rounded-2xl px-4 py-3 shadow-sm`}
                     >
-                      <div
-                        className={`markdown-content ${
-                          msg.role === 'user' ? 'text-white' : 'text-slate-700'
-                        }`}
-                      >
-                        <ReactMarkdown>{msg.content}</ReactMarkdown>
-                      </div>
+                      {msg.baseline ? (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div>
+                            <p className="mb-2 inline-block text-[11px] font-semibold uppercase tracking-wide text-columbia-700 bg-columbia-100 px-2 py-0.5 rounded-full">
+                              {RAG_LABEL}
+                            </p>
+                            <div className="markdown-content text-slate-700">
+                              <ReactMarkdown>{msg.content}</ReactMarkdown>
+                            </div>
+                          </div>
+                          <div className="md:border-l md:border-slate-200 md:pl-4">
+                            <p className="mb-2 inline-block text-[11px] font-semibold uppercase tracking-wide text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">
+                              {BASELINE_LABEL}
+                            </p>
+                            {msg.baseline.status === 'loading' && (
+                              <div className="flex gap-1.5 py-2" aria-label="Asking without your documents">
+                                <div className="w-2 h-2 bg-slate-400 rounded-full loading-dot" />
+                                <div className="w-2 h-2 bg-slate-400 rounded-full loading-dot" />
+                                <div className="w-2 h-2 bg-slate-400 rounded-full loading-dot" />
+                              </div>
+                            )}
+                            {msg.baseline.status === 'done' && (
+                              <div className="markdown-content text-slate-700">
+                                <ReactMarkdown>{msg.baseline.content ?? ''}</ReactMarkdown>
+                              </div>
+                            )}
+                            {msg.baseline.status === 'error' && (
+                              <p className="text-sm text-slate-600">
+                                The comparison didn&apos;t come back.{' '}
+                                <button
+                                  onClick={() => handleCompare(i)}
+                                  className="underline hover:text-columbia-600"
+                                >
+                                  Try again
+                                </button>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div
+                          className={`markdown-content ${
+                            msg.role === 'user' ? 'text-white' : 'text-slate-700'
+                          }`}
+                        >
+                          <ReactMarkdown>{msg.content}</ReactMarkdown>
+                        </div>
+                      )}
                       {msg.sources && msg.sources.length > 0 && (
                         <div className="mt-4 pt-4 border-t border-slate-200">
                           <button
@@ -1008,6 +1098,16 @@ export default function Home() {
                             </div>
                           )}
                         </div>
+                      )}
+                      {msg.role === 'assistant' && msg.sources !== undefined && !msg.baseline && (
+                        <button
+                          onClick={() => handleCompare(i)}
+                          className="mt-3 flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-columbia-600 transition-colors"
+                          title="Ask the same model the same question without your documents"
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                          Compare without my documents
+                        </button>
                       )}
                     </div>
                   </div>

@@ -770,6 +770,29 @@ def generate_answer(
     return response.choices[0].message.content or ""
 
 
+# What the same chat model is told when it answers WITHOUT the student's documents: the
+# "no RAG" side of the app's comparison. Deliberately plain, like a general chatbot.
+BASELINE_SYSTEM_PROMPT = "You are a helpful assistant."
+
+
+def generate_baseline_answer(question: str, chat_model: str | None = None) -> str:
+    """Answer one question with the chat model alone: no retrieval, no excerpts.
+
+    The comparison under an answer ("Compare without my documents") calls this, so a student
+    can see what the same model says when it hasn't read their course material.
+    """
+    response = get_openai().chat.completions.create(
+        model=chat_model or config.CHAT_MODEL,
+        messages=[
+            {"role": "system", "content": BASELINE_SYSTEM_PROMPT},
+            {"role": "user", "content": question},
+        ],
+        temperature=0.3,  # Same as generate_answer, so only the documents differ.
+        max_tokens=1000,
+    )
+    return response.choices[0].message.content or ""
+
+
 # =============================================================================
 # API Models
 # =============================================================================
@@ -791,6 +814,8 @@ class ChatRequest(BaseModel):
     history: list[dict[str, Any]] | None = None
     settings: ChatSettings | None = None
     document_ids: list[str] | None = None
+    # True asks the model alone, without searching the documents (the "no RAG" comparison).
+    baseline: bool = False
 
 
 class ChatResponse(BaseModel):
@@ -824,6 +849,11 @@ async def chat(request: ChatRequest) -> ChatResponse:
     """Chat endpoint - answer questions using RAG retrieval."""
     try:
         settings = request.settings or ChatSettings()
+
+        if request.baseline:
+            # The "no RAG" comparison: same model, same question, nothing retrieved.
+            answer = generate_baseline_answer(request.message, chat_model=settings.chat_model)
+            return ChatResponse(answer=answer, sources=[], weak_matches=False)
 
         # An empty selection means the student unticked every document (a missing one means
         # all of them), so skip retrieval entirely, and tell the model it was their choice.

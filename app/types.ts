@@ -5,6 +5,13 @@ export interface Message {
   content: string;
   sources?: Source[];
   weakMatches?: boolean; // No passage reached the minimum relevance: sources are the closest ones
+  baseline?: Baseline; // Set once the student asks to compare this answer with no documents
+}
+
+/** The same question answered by the same model without the documents ("no RAG"). */
+export interface Baseline {
+  status: 'loading' | 'done' | 'error';
+  content?: string;
 }
 
 export interface Source {
@@ -26,6 +33,7 @@ export interface ChatRequest {
   history?: { role: string; content: string }[];
   settings?: ChatSettings;
   document_ids?: string[]; // Filter to specific documents
+  baseline?: boolean; // Ask the model alone, without searching the documents
 }
 
 export interface ChatResponse {
